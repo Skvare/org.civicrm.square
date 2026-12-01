@@ -19,7 +19,7 @@
   </urls>
   <releaseDate>2026-11-13</releaseDate>
   <version>2.0.0</version>
-  <develStage>beta</develStage>
+  <develStage>stable</develStage>
   <compatibility mode="semver">
     <comments>Semantic versioning. For example, compatibility with "6.1" implies compatibility with "6.2".</comments>
     <ver>6.10</ver>
