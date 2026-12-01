@@ -3,7 +3,7 @@
 Square payment processor extension for CiviCRM.
 
 - **Extension key:** `org.civicrm.square`
-- **Version:** 1.2.0 (beta)
+- **Version:** 2.0.0
 - **CiviCRM compatibility:** 6.10+
 - **License:** AGPL-3.0-or-later
 - **Square API version:** 2026-09-16 (sent by the bundled `square/square` 47.0 SDK)
