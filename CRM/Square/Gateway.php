@@ -3,6 +3,7 @@
 use Square\SquareClient;
 use Square\Exceptions\SquareApiException;
 use Square\Exceptions\SquareException;
+use Square\Types\Error as SquareError;
 use Civi\Payment\Exception\PaymentProcessorException;
 use CRM_Square_ExtensionUtil as E;
 
@@ -24,6 +25,15 @@ class CRM_Square_Gateway {
    * INVALID_CARD_DATA, not as a PAYMENT_METHOD_ERROR, and does not say which.
    */
   public const CARD_REJECTION_CODES = ['INVALID_CARD_DATA'];
+
+  /**
+   * Key of apiError()'s exception error data holding userMessage().
+   *
+   * CiviCRM's exceptions do not keep the exception they wrap: PEAR_Exception
+   * ignores CRM_Core_Exception's $previous, so getPrevious() is NULL. What
+   * Square said must travel in the exception itself.
+   */
+  public const USER_MESSAGE = 'square_user_message';
 
   /**
    * Payment-processor instance configuration (a civicrm_payment_processor row).
@@ -213,7 +223,7 @@ class CRM_Square_Gateway {
     else {
       $exceptionClass = CRM_Core_Exception::class;
     }
-    return new $exceptionClass($message ?? $msg, 0, [], $e);
+    return new $exceptionClass($message ?? $msg, 0, [self::USER_MESSAGE => $this->squareErrorsMessage($e)], $e);
   }
 
   /**
@@ -228,43 +238,93 @@ class CRM_Square_Gateway {
     $messages = [];
 
     foreach ($errors as $err) {
-      $code = $err->getCode();
-      switch ($code) {
-        case 'CARD_DECLINED':
-          $messages[] = E::ts('Your card was declined. Please use a different card.');
-          break;
-
-        case 'GENERIC_DECLINE':
-          $messages[] = E::ts('The card was declined by the bank.');
-          break;
-
-        case 'INVALID_EXPIRATION':
-          $messages[] = E::ts('The card expiration date is invalid.');
-          break;
-
-        case 'CVV_FAILURE':
-          $messages[] = E::ts('The CVV security code is incorrect.');
-          break;
-
-        case 'ADDRESS_VERIFICATION_FAILURE':
-          $messages[] = E::ts('The billing ZIP/postal code did not match the card.');
-          break;
-
-        case 'INSUFFICIENT_FUNDS':
-          $messages[] = E::ts('The card has insufficient funds.');
-          break;
-
-        case 'INVALID_CARD_DATA':
-          $messages[] = E::ts('The card could not be verified. Please check the card number, expiration date, security code and billing ZIP/postal code, or use a different card.');
-          break;
-
-        default:
-          $messages[] = !empty($err->getDetail()) ? $err->getDetail() : E::ts('The card could not be processed.');
-          break;
-      }
+      $messages[] = $this->errorMessage($err) ?? E::ts('The card could not be processed.');
     }
 
     return implode(' ', $messages);
+  }
+
+  /**
+   * What Square said went wrong, worded for the person paying.
+   *
+   * Square's own explanation of each error (its "detail"), or the wording of
+   * errorMessage() for the card errors it knows. Never the HTTP status or
+   * Square's error codes (e.g. PAYMENT_SOURCE_NOT_ENABLED_FOR_TARGET), which
+   * mean nothing to them: apiError() keeps those in the exception message,
+   * for the log.
+   *
+   * @param \Throwable $e
+   *   An exception from call() or apiError(), or one wrapping it.
+   *
+   * @return string|null
+   *   NULL if $e did not come from a Square API error, or Square did not
+   *   explain it.
+   */
+  public function userMessage(\Throwable $e): ?string {
+    for ($cause = $e; $cause !== NULL; $cause = $cause->getPrevious()) {
+      if ($cause instanceof SquareApiException) {
+        return $this->squareErrorsMessage($cause);
+      }
+      // apiError()'s exception (see USER_MESSAGE).
+      if ($cause instanceof CRM_Core_Exception && array_key_exists(self::USER_MESSAGE, (array) $cause->getErrorData())) {
+        return $cause->getErrorData()[self::USER_MESSAGE];
+      }
+    }
+    return NULL;
+  }
+
+  /**
+   * Square's explanation of a failed API call, worded for the person paying.
+   *
+   * @param \Square\Exceptions\SquareApiException $e
+   *
+   * @return string|null
+   *   NULL if Square did not explain it.
+   */
+  protected function squareErrorsMessage(SquareApiException $e): ?string {
+    $messages = array_filter(array_map([$this, 'errorMessage'], $e->getErrors()));
+    return $messages ? implode(' ', array_unique($messages)) : NULL;
+  }
+
+  /**
+   * One Square error, worded for the person paying.
+   *
+   * @param \Square\Types\Error $err
+   *
+   * @return string|null
+   *   NULL if Square gave no explanation fit to show them.
+   */
+  protected function errorMessage(SquareError $err): ?string {
+    switch ($err->getCode()) {
+      case 'CARD_DECLINED':
+        return E::ts('Your card was declined. Please use a different card.');
+
+      case 'GENERIC_DECLINE':
+        return E::ts('The card was declined by the bank.');
+
+      case 'INVALID_EXPIRATION':
+        return E::ts('The card expiration date is invalid.');
+
+      case 'CVV_FAILURE':
+        return E::ts('The CVV security code is incorrect.');
+
+      case 'ADDRESS_VERIFICATION_FAILURE':
+        return E::ts('The billing ZIP/postal code did not match the card.');
+
+      case 'INSUFFICIENT_FUNDS':
+        return E::ts('The card has insufficient funds.');
+
+      case 'INVALID_CARD_DATA':
+        return E::ts('The card could not be verified. Please check the card number, expiration date, security code and billing ZIP/postal code, or use a different card.');
+    }
+
+    $detail = trim((string) $err->getDetail());
+    // Square's explanation of some errors only repeats its error code (e.g.
+    // "Authorization error: 'PAN_FAILURE'"), which explains nothing.
+    if ($detail === '' || preg_match('/\b[A-Z0-9]+(?:_[A-Z0-9]+)+\b/', $detail)) {
+      return NULL;
+    }
+    return preg_match('/[.!?]$/', $detail) ? $detail : "{$detail}.";
   }
 
 }

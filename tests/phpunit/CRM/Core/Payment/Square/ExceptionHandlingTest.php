@@ -314,6 +314,111 @@ class CRM_Core_Payment_Square_ExceptionHandlingTest extends CRM_Core_Payment_Squ
   }
 
   /**
+   * The payer reads why Square refused the payment, not a generic message.
+   *
+   * But not Square's error code or the HTTP status: those go to the log.
+   */
+  public function testRejectedRequestShowsSquaresExplanation(): void {
+    $paymentsMock = $this->createMock(PaymentsClient::class);
+    $paymentsMock->method('create')->willThrowException($this->apiException(400, [
+      [
+        'category' => 'INVALID_REQUEST_ERROR',
+        'code' => 'PAYMENT_SOURCE_NOT_ENABLED_FOR_TARGET',
+        'detail' => 'This account has not been enabled to take payments',
+      ],
+    ]));
+
+    $processor = $this->processorWithMockClient(['payments' => $paymentsMock]);
+    $params = ['token' => 'cnon:ok', 'amount' => '10.00', 'invoiceID' => 'inv-not-enabled'];
+
+    try {
+      $processor->doPayment($params);
+      $this->fail('A rejected request must throw.');
+    }
+    catch (PaymentProcessorException $e) {
+      $this->assertSame('This account has not been enabled to take payments.', $e->getMessage());
+    }
+    $this->assertLogged('error', 'Square API returned HTTP 400. PAYMENT_SOURCE_NOT_ENABLED_FOR_TARGET: This account has not been enabled to take payments');
+  }
+
+  /**
+   * Square's explanation survives without the exception it came from.
+   *
+   * In CiviCRM, CRM_Core_Exception does not keep the exception it wraps
+   * (PEAR_Exception drops it), so getPrevious() is NULL there, unlike in
+   * this test bootstrap.
+   */
+  public function testUserMessageDoesNotNeedTheSquareException(): void {
+    $gateway = new CRM_Square_Gateway($this->processorConfig());
+    $apiError = $gateway->apiError($this->apiException(400, [
+      [
+        'category' => 'INVALID_REQUEST_ERROR',
+        'code' => 'PAYMENT_SOURCE_NOT_ENABLED_FOR_TARGET',
+        'detail' => 'This account has not been enabled to take payments',
+      ],
+    ]));
+    $asInCiviCrm = new CRM_Core_Exception($apiError->getMessage(), 0, $apiError->getErrorData());
+
+    $this->assertNull($asInCiviCrm->getPrevious());
+    $this->assertSame('This account has not been enabled to take payments.', $gateway->userMessage($asInCiviCrm));
+  }
+
+  /**
+   * A refusal Square did not explain gets the generic message.
+   *
+   * @dataProvider unexplainedRejectionProvider
+   */
+  public function testRejectedRequestSquareDidNotExplainShowsTheGenericMessage(string $detail): void {
+    $paymentsMock = $this->createMock(PaymentsClient::class);
+    $paymentsMock->method('create')->willThrowException($this->apiException(400, [
+      ['category' => 'INVALID_REQUEST_ERROR', 'code' => 'BAD_REQUEST', 'detail' => $detail],
+    ]));
+
+    $processor = $this->processorWithMockClient(['payments' => $paymentsMock]);
+    $params = ['token' => 'cnon:ok', 'amount' => '10.00', 'invoiceID' => 'inv-unexplained'];
+
+    $this->expectException(PaymentProcessorException::class);
+    $this->expectExceptionMessage('Your payment could not be processed.');
+    $processor->doPayment($params);
+  }
+
+  public static function unexplainedRejectionProvider(): array {
+    return [
+      'no detail' => [''],
+      'detail only repeats the code' => ["Invalid value: 'BAD_REQUEST'"],
+    ];
+  }
+
+  /**
+   * A failure that is not Square's answer is not shown to the payer.
+   */
+  public function testOtherCheckoutFailureShowsTheGenericMessage(): void {
+    $paymentsMock = $this->createMock(PaymentsClient::class);
+    $paymentsMock->method('create')->willThrowException(new \RuntimeException('Table civicrm_secret is full'));
+
+    $processor = $this->processorWithMockClient(['payments' => $paymentsMock]);
+    $params = ['token' => 'cnon:ok', 'amount' => '10.00', 'invoiceID' => 'inv-other'];
+
+    try {
+      $processor->doPayment($params);
+      $this->fail('A failed checkout must throw.');
+    }
+    catch (PaymentProcessorException $e) {
+      $this->assertSame('Your payment could not be processed. Please try again, or contact us if the problem continues.', $e->getMessage());
+    }
+  }
+
+  public function testTranslateSquareCardErrorDoesNotShowADetailThatOnlyRepeatsTheCode(): void {
+    $error = new Error([
+      'category' => 'PAYMENT_METHOD_ERROR',
+      'code' => 'PAN_FAILURE',
+      'detail' => "Authorization error: 'PAN_FAILURE'",
+    ]);
+    $message = (new CRM_Square_Gateway($this->processorConfig()))->translateSquareCardError([$error]);
+    $this->assertSame('The card could not be processed.', $message);
+  }
+
+  /**
    * Assert a message containing $needle was logged at $level.
    */
   private function assertLogged(string $level, string $needle): void {

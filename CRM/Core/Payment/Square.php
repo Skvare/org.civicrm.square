@@ -549,7 +549,12 @@ class CRM_Core_Payment_Square extends CRM_Core_Payment {
       // Square rejected the request), so nothing was taken: report it as a
       // failed payment, which CiviCRM's checkout knows how to clean up.
       \Civi::log('square')->error('Square checkout failed: ' . $e->getMessage(), ['exception' => $e]);
-      throw new PaymentProcessorException(E::ts('Your payment could not be processed. Please try again, or contact us if the problem continues.'), 0, [], $e);
+      // Tell the payer why, in Square's words but without its error codes
+      // or the HTTP status (logged above). Any other failure is not theirs
+      // to read about.
+      $message = $this->gateway()->userMessage($e)
+        ?? E::ts('Your payment could not be processed. Please try again, or contact us if the problem continues.');
+      throw new PaymentProcessorException($message, 0, [], $e);
     }
   }
 

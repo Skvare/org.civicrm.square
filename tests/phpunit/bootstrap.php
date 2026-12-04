@@ -84,14 +84,29 @@ if (!class_exists('CRM_Core_Exception')) {
   class CRM_Core_Exception extends Exception {
 
     /**
+     * @var array
+     */
+    protected $errorData = [];
+
+    /**
      * @param string $message
      * @param int|string $error_code
      * @param array $errorData
      * @param \Throwable|null $previous
+     *   Kept, though core's (PEAR_Exception) drops it: getPrevious() is NULL
+     *   in CiviCRM.
      */
     // phpcs:ignore Drupal.NamingConventions.ValidVariableName.LowerCamelName
     public function __construct($message = '', $error_code = 0, $errorData = [], $previous = NULL) {
       parent::__construct((string) $message, is_int($error_code) ? $error_code : 0, $previous);
+      $this->errorData = $errorData + ['error_code' => $error_code];
+    }
+
+    /**
+     * @return array
+     */
+    public function getErrorData() {
+      return $this->errorData;
     }
 
   }
