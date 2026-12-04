@@ -107,7 +107,12 @@ class CRM_Core_Payment_Square extends CRM_Core_Payment {
     // The card is tokenized with this processor's credentials, which must
     // be those of the processor that will charge it.
     $tokenizingProcessor = $this->getTokenizingProcessor($form);
-    $isSandbox = !empty($tokenizingProcessor['is_test']);
+    // Load the SDK of the environment the Application ID was created in:
+    // Square's production script refuses a sandbox ID
+    // (ApplicationIdEnvironmentMismatchError), so a live processor holding
+    // sandbox credentials (e.g. on a test site) could not take a card.
+    $isSandbox = !empty($tokenizingProcessor['is_test'])
+      || str_starts_with(trim((string) ($tokenizingProcessor['user_name'] ?? '')), 'sandbox-');
 
     $sdkUrl = $isSandbox
       ? 'https://sandbox.web.squarecdn.com/v1/square.js'
