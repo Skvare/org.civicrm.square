@@ -106,6 +106,10 @@ jobs:
             | tar -xz -C "$SITE/ext/mjwshared" --strip-components=1
           cp -R "$GITHUB_WORKSPACE" "$SITE/ext/org.civicrm.square"
           echo "SITE=$SITE" >> "$GITHUB_ENV"
+          # cv's config file, pinned: without CV_CONFIG, cv picks
+          # $XDG_CONFIG_HOME/.cv.json, which GitHub's runners set, over
+          # ~/.cv.json.
+          echo "CV_CONFIG=$RUNNER_TEMP/cv.json" >> "$GITHUB_ENV"
       - name: Install CiviCRM
         working-directory: ${{ env.SITE }}
         run: cv core:install --url=http://localhost --db="$DB/civicrm" -n
@@ -117,12 +121,18 @@ jobs:
           mysql -h 127.0.0.1 -uroot -proot -e 'CREATE DATABASE civicrm_test'
           mysqldump -h 127.0.0.1 -uroot -proot --single-transaction civicrm | mysql -h 127.0.0.1 -uroot -proot civicrm_test
           cv vars:fill -n > /dev/null
-          php -r '$file = getenv("HOME") . "/.cv.json";
-            $cv = json_decode(file_get_contents($file), TRUE);
+          php -r '$file = getenv("CV_CONFIG");
+            $cv = json_decode((string) @file_get_contents($file), TRUE);
+            if (empty($cv["sites"])) {
+              fwrite(STDERR, "cv vars:fill wrote no sites to $file\n");
+              exit(1);
+            }
             foreach ($cv["sites"] as &$site) {
               $site["TEST_DB_DSN"] = getenv("DB") . "/civicrm_test?new_link=true";
             }
             file_put_contents($file, json_encode($cv, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));'
+          # The test DSN cv will hand to civicrm.settings.php.
+          cv vars:show --out=json | grep -q 'civicrm_test?new_link=true'
       - name: Headless tests
         working-directory: ${{ env.SITE }}
         env:
